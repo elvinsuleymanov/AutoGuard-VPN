@@ -83,7 +83,8 @@ existing clients keep working.
 
 Pass `--force` only when you intend to rotate the server keypair, registration
 token, and Pi-hole password — that invalidates every client config already
-handed out.
+handed out. To retire old client scripts without touching connected devices,
+pass `--rotate-token` instead.
 
 ## Pi-hole admin page is not accessible
 
@@ -163,8 +164,9 @@ ip -6 route show dev wg0
 
 If `::/0` is missing, your config predates the IPv6 fix — configs are generated
 at registration and existing peers are never rewritten. Re-register the client
-(delete the peer server-side first, per
-[Client Setup](/client-setup)) or add `::/0` to `AllowedIPs` by hand.
+(remove it on the server first with `./remove-device.sh`, per
+[Removing a device](/client-setup#removing-a-device)) or add `::/0` to
+`AllowedIPs` by hand.
 
 The tunnel is IPv4-only, so `::/0` is there to blackhole IPv6, not carry it.
 Without it a dual-stack client sends IPv6 straight out its normal interface.
@@ -235,14 +237,12 @@ ordering matters: the old version registered the peer first, so every failed
 first run left an orphaned peer file holding an address that
 `allocate_ip()` would never hand out again.
 
-If you hit this on an older script, clean up the abandoned peer:
+If you hit this on an older script, clean up the abandoned peer. It shows a
+handshake of `never`:
 
 ```bash
-cd ~/AutoGuard-VPN
-grep -l '10\.13\.26\.2/32' peers/*.conf
-PUB=$(awk '/PublicKey/{print $3}' peers/<file>.conf)
-docker exec wireguard wg set wg0 peer "$PUB" remove
-rm peers/<file>.conf
+./remove-device.sh --list
+./remove-device.sh 10.13.26.2
 ```
 
 ## WireGuard container is unhealthy
@@ -269,12 +269,15 @@ AutoGuard VPN does not expose port 53 to the Docker host. Pi-hole listens on `17
 
 ## New peer is not appearing in `wg show`
 
-`peer-watcher.sh` may have exited:
+`peer-watcher.sh` may have exited. `./remove-device.sh --list` shows such a
+device as `NOT LOADED` (a removed one that is still connected shows `NO FILE`).
 
 ```bash
 docker exec wireguard ps aux | grep peer-watcher
 docker compose restart wireguard
 ```
+
+A restart rebuilds the peer list from `peers/`, so it fixes both.
 
 Also verify the `peers/` directory is correctly mounted in both containers:
 
@@ -285,9 +288,9 @@ docker inspect auth_service | grep -A5 Mounts
 
 ## Maximum number of clients
 
-The `10.13.26.0/24` subnet supports **253 peers** (`10.13.26.2` through `10.13.26.254`). Old entries in `./peers/` consume slots even if the client is gone. Remove stale peers manually:
+The `10.13.26.0/24` subnet supports **253 peers** (`10.13.26.2` through `10.13.26.254`). Old entries in `./peers/` consume slots even if the client is gone. Find the ones whose last handshake is long ago and remove them:
 
 ```bash
-rm ./peers/<sha256-prefix>.conf
-docker exec wireguard wg set wg0 peer <public-key> remove
+./remove-device.sh --list
+./remove-device.sh <address or public key>
 ```

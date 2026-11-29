@@ -22,6 +22,7 @@ chmod +x setup.sh
 | Flag | Effect |
 |---|---|
 | `--force`, `-f` | Rotate the server keypair, registration token, and Pi-hole password. **Invalidates every client config already issued.** |
+| `--rotate-token` | Rotate only the registration token. Connected devices keep working; client scripts issued before can no longer register. See [Removing a device](/client-setup#removing-a-device). |
 | `--public-ip <addr>` | Use this address instead of detecting and prompting. Accepts a hostname. |
 | `--geo-allow <cc,…>` | Restrict the registration API to the given ISO country codes, e.g. `--geo-allow az,tr`. Everything else gets a bare connection close. Omit to allow all sources. |
 | `--render-only` | Generate keys, certificates, `.env` and all rendered configs, then stop without starting the stack. |
@@ -37,8 +38,14 @@ token baked into your client scripts never drifts out of sync with the one
 <Callout type="warning">
   `--force` is the exception. It rotates the keypair, the registration token and
   the Pi-hole password, which breaks every client config already handed out.
-  Use it when you believe a token has leaked, not as a general "clean run".
+  It is not a general "clean run". If a client script leaked, or a removed
+  device still has one, use `--rotate-token` instead: it replaces only the
+  token, so connected devices keep working while old scripts stop registering.
 </Callout>
+
+`--rotate-token` re-renders `scripts/` with the new token, and the next
+`docker compose up` recreates `auth-service`, which takes the token from its
+environment. Hand the new scripts to anyone who will need to register again.
 
 Two things stop a re-run from silently doing nothing, and both are easy to get
 wrong:
@@ -95,7 +102,8 @@ random_b64() { head -c 12 /dev/urandom | base64 | tr -d '\n'; }
 
 Straight from the kernel CSPRNG — no `openssl` on the host. `REGISTRATION_TOKEN`
 is the `X-Auth-Token` value clients must present to `/addnewpeer`. Existing
-values in `.env` are reused unless `--force` is passed.
+values in `.env` are reused unless `--force` is passed; `--rotate-token`
+replaces the token alone.
 
 ### WireGuard X25519 keypair
 
@@ -233,6 +241,7 @@ If any service never becomes healthy the script exits and points you at
 ```bash
 docker compose ps                                    # all five (healthy)
 docker exec wireguard wg show wg0                    # interface up, peers listed
+./remove-device.sh --list                            # devices by address, last handshake
 docker exec nginx_proxy curl -sk https://localhost/health
 grep WEBPASSWORD .env                                # Pi-hole admin password
 ```

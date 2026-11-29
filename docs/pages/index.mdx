@@ -70,8 +70,9 @@ For a phone or tablet, generate the keypair in the WireGuard app and run
 
 <Callout type="warning">
   The client scripts contain a live registration token. They are gitignored for
-  that reason — distribute them over a channel you trust, and rotate with
-  `./setup.sh --force` if one leaks.
+  that reason — distribute them over a channel you trust. If one leaks, run
+  `./setup.sh --rotate-token`: old scripts stop working, connected devices do
+  not.
 </Callout>
 
 ## How traffic flows

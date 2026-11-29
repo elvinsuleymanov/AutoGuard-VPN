@@ -10,7 +10,8 @@ set -euo pipefail
 #
 # This script is idempotent. Re-running it re-renders every generated file from
 # templates/ and reuses the existing secrets in .env. Pass --force to rotate the
-# server keypair, the registration token, and the Pi-hole password instead.
+# server keypair, the registration token, and the Pi-hole password instead, or
+# --rotate-token to rotate only the registration token.
 # ==============================================================================
 
 CYAN='\033[0;36m'
@@ -52,6 +53,7 @@ CERTS_DIR="./certs"
 CRYPTO_IMAGE="alpine:3.20"
 
 FORCE="no"
+ROTATE_TOKEN="no"
 RENDER_ONLY="no"
 PUBLIC_IP_OVERRIDE=""
 GEO_ALLOW=""
@@ -59,6 +61,7 @@ GEO_ALLOW=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --force|-f)     FORCE="yes" ;;
+        --rotate-token) ROTATE_TOKEN="yes" ;;
         --render-only)  RENDER_ONLY="yes" ;;
         --public-ip)    PUBLIC_IP_OVERRIDE="${2:-}"; shift ;;
         --public-ip=*)  PUBLIC_IP_OVERRIDE="${1#*=}" ;;
@@ -70,6 +73,10 @@ Usage: ./setup.sh [options]
 
   --force              Rotate the server keypair, registration token, and
                        Pi-hole password. Invalidates every issued client config.
+  --rotate-token       Rotate only the registration token. Connected devices
+                       keep working; client scripts issued before can no longer
+                       register. Use after removing a device that still holds
+                       its script, or if a script leaked.
   --public-ip <addr>   Use this address instead of prompting. Also accepts a
                        hostname.
   --geo-allow <cc,..>  Restrict the registration API to the given ISO country
@@ -358,6 +365,9 @@ if [ -f "$ENV_FILE" ]; then
     if [ "$FORCE" = "yes" ]; then
         log_warn "--force: rotating server keypair, registration token, and Pi-hole password."
         log_warn "Every previously issued client config will stop working."
+    elif [ "$ROTATE_TOKEN" = "yes" ]; then
+        log_warn "--rotate-token: issuing a new registration token. Connected devices keep working,"
+        log_warn "but client scripts issued before this run can no longer register."
     else
         log_info "Existing .env found — reusing its secrets. Use --force to rotate them."
     fi
@@ -421,13 +431,21 @@ Pass --public-ip <addr> when running non-interactively."
 detect_public_ip
 
 # ------------------------------------------------------------------------------
-# Secrets — reused across runs unless --force
+# Secrets — reused across runs unless --force (both) or --rotate-token (token)
+#
+# A new token reaches auth-service with no extra step: it is part of that
+# service's environment in docker-compose.yml, so `up -d` below sees a changed
+# config and recreates the container.
 # ------------------------------------------------------------------------------
 if [ "$FORCE" = "yes" ]; then
     WEBPASSWORD=$(random_b64 12)
-    REGISTRATION_TOKEN=$(random_hex 32)
 else
     WEBPASSWORD="${WEBPASSWORD:-$(random_b64 12)}"
+fi
+
+if [ "$FORCE" = "yes" ] || [ "$ROTATE_TOKEN" = "yes" ]; then
+    REGISTRATION_TOKEN=$(random_hex 32)
+else
     REGISTRATION_TOKEN="${REGISTRATION_TOKEN:-$(random_hex 32)}"
 fi
 
@@ -616,6 +634,10 @@ $(echo -e "${CYAN}${BOLD}Next steps${NC}")
 
   Phones and tablets: generate a keypair in the WireGuard app, then run
     ./add-device.sh <the public key it shows>
+
+  Remove a device, by its VPN address or public key:
+    ./remove-device.sh --list
+    ./remove-device.sh <${INTERNAL_SUBNET%.*}.N or public key>
 
   Pi-hole admin is bound to localhost only. Reach it either over the VPN at
     http://${IP_PIHOLE}/admin

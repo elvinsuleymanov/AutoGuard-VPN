@@ -17,8 +17,9 @@ Phones and tablets have no script: you add them from the server with
 
 <Callout type="warning">
   These rendered scripts hold a live bearer token and are gitignored for that
-  reason. Move them over a channel you trust. If one leaks, rotate with
-  `./setup.sh --force` — that invalidates every config already issued.
+  reason. Move them over a channel you trust. If one leaks, run
+  `./setup.sh --rotate-token`: every script issued before stops working,
+  devices already connected keep working.
 </Callout>
 
 ## The registration handshake
@@ -396,8 +397,8 @@ on **Always-on VPN** and **Block connections without VPN**; traffic is then
 blocked whenever the tunnel is not up. On iOS, the tunnel's **On-Demand**
 settings can switch it on automatically.
 
-To remove a phone later, follow [Removing a peer](#removing-a-peer) with the
-address `add-device.sh` printed.
+To remove a phone later, run `./remove-device.sh` with the address
+`add-device.sh` printed — see [Removing a device](#removing-a-device).
 
 ## How the script recognises your server
 
@@ -444,23 +445,67 @@ Re-running on a device that is *already* configured does not create a second
 peer: both scripts detect the existing config. The Linux script turns the VPN
 on; the Windows script opens the WireGuard GUI so you can activate the tunnel.
 
-## Removing a peer
+## Removing a device
 
-There is no deregistration endpoint, so removal is manual and takes two steps —
-deleting the file alone leaves the peer live in the running interface until the
-container restarts:
+Devices have no names on the server — each is an address and a public key. List
+them, then remove one by either:
 
 ```bash
-# on the server
-cd ~/AutoGuard-VPN
-grep -l '10\.13\.26\.X/32' peers/*.conf        # find the peer's file
-PUB=$(awk '/PublicKey/{print $3}' peers/<file>.conf)
-docker exec wireguard wg set wg0 peer "$PUB" remove
-rm peers/<file>.conf
+# on the server, from the repository root
+./remove-device.sh --list
+./remove-device.sh 10.13.26.5          # or: ./remove-device.sh <public key>
 ```
 
-<Callout type="warning">
-  Stale peer files consume addresses from the pool even when the client is long
-  gone, because `allocate_ip()` derives the used set by scanning `AllowedIPs`
-  lines in `peers/`. Clean up peers you have retired.
+```
+ADDRESS          PUBLIC KEY                                    HANDSHAKE   RECEIVED   SENT       STATE
+10.13.26.2       q3Lk…=                                        41s ago     812 MiB    95 MiB     active
+10.13.26.5       Zt0x…=                                        6d ago      3 GiB      211 MiB    active
+```
+
+`HANDSHAKE` is how you tell devices apart: a phone in your pocket shows seconds
+or minutes, a laptop sold last month shows days or `never`.
+
+The script shows what it is about to remove and asks before doing it (`--yes`
+skips the question, and is required when there is no terminal). It deletes the
+device's file in `peers/`, and `peer-watcher` drops the peer from the running
+interface straight away: the device is disconnected, cannot reconnect, and its
+address goes back into the pool.
+
+Everything runs through `docker exec`, so no `sudo` is needed — the peer files
+are owned by root inside the container and are not readable from the host
+account.
+
+Then, if you still have the device, remove its tunnel there:
+
+| Device | Clean-up |
+|---|---|
+| Linux | `sudo wg-quick down wg0 && sudo rm /etc/wireguard/wg0.conf`. Until the tunnel is down, the kill switch keeps the machine offline |
+| Windows | In the WireGuard app, deactivate the tunnel, then delete it |
+| Phone | In the WireGuard app, delete the tunnel |
+
+To bring a device back later, run its client script again — or for a phone,
+generate a new keypair and run `add-device.sh` — and it registers as a new
+device.
+
+### Devices that still have their client script
+
+Removing a computer does not take its client script away, and that script still
+holds a valid registration token: run it again and the device is back. If that
+must not happen — a stolen laptop, a script that ended up in the wrong hands —
+rotate the token:
+
+```bash
+./setup.sh --rotate-token
+```
+
+Old scripts then fail registration. Devices already connected are **not**
+affected — they authenticate with their keys and never use the token again —
+and the server's keys and certificate stay the same. Only the scripts in
+`scripts/` are new; give those to anyone who still needs to register.
+
+<Callout type="info">
+  Retired devices that are never removed keep their addresses, because
+  `allocate_ip()` treats every `AllowedIPs` line in `peers/` as taken. The pool
+  holds 253 devices; `remove-device.sh --list` shows the ones whose last
+  handshake is long ago.
 </Callout>

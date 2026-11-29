@@ -47,7 +47,7 @@ sequenceDiagram
   C->>C: require ip inside 10.13.26.0/24
   C->>C: build config from baked-in server key,<br/>endpoint and DNS + assigned ip
   C->>C: write wg0.conf (mode 600)
-  FS-->>W: inotifywait close_write event
+  FS-->>W: inotifywait close_write event (moved_to too)
   W->>W: wg addconf wg0 <new-peer.conf>
 `} />
 
@@ -58,9 +58,39 @@ The WireGuard container runs `peer-watcher.sh` on startup. It:
 1. Waits in a loop until `wg show wg0` succeeds.
 2. Writes `wg show wg0 public-key > /config/keys/server_public.key`.
 3. Loads all existing `*.conf` files from `/config/peers/` via `wg addconf`.
-4. Enters an `inotifywait -m -e close_write` loop — on each new `.conf` file, calls `wg addconf wg0 <file>`.
+4. Reconciles: removes any live peer whose public key is in no file.
+5. Enters an `inotifywait -m` loop on `/config/peers/`. A `.conf` file that is
+   written or moved in is loaded with `wg addconf wg0 <file>`; one that is
+   deleted or moved out triggers the reconcile from step 4.
 
-No container restart is ever needed to activate new peers.
+The files are the complete list of who may connect — `wg0.conf` has no `[Peer]`
+sections — so reconciling against them is safe. No container restart is ever
+needed to add or remove a peer, and a plain `rm` in `peers/` works as well as
+`remove-device.sh`.
+
+## Peer Removal
+
+<Mermaid chart={`
+sequenceDiagram
+  participant O as remove-device.sh
+  participant FS as /config/peers/
+  participant W as peer-watcher.sh
+
+  O->>FS: docker exec … grep PublicKey, AllowedIPs
+  O->>W: docker exec … wg show wg0 dump
+  O->>O: resolve address or key → one file, confirm
+  O->>FS: docker exec … rm sha256[:16].conf
+  FS-->>W: inotifywait delete event
+  W->>W: drop live peers with no file<br/>(wg set wg0 peer K remove)
+  O->>W: poll wg show wg0 peers (≤5 s)
+  O->>O: still live? warn, remove it directly
+`} />
+
+The address is free as soon as the file is gone, since `allocate_ip()` derives
+the used set from the files. The registration token is shared by every client
+script, so removal alone cannot stop a computer that still has its script from
+registering again; `setup.sh --rotate-token` replaces the token, and
+`auth-service` is recreated with it on the same run.
 
 The `peers/` directory is bind-mounted into both containers:
 - `auth-service`: `/app/peers` (writes peer configs here)

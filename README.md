@@ -62,6 +62,18 @@ Afterwards you turn the VPN on and off yourself: `sudo wg-quick up wg0` /
 restart, Activate / Deactivate in the WireGuard app on Windows, and the
 tunnel's switch in the app on phones.
 
+**Removing a device** — lost phone, sold laptop — is one command on the server.
+It is cut off at once:
+
+```bash
+./remove-device.sh --list                     # every device, its address and last handshake
+./remove-device.sh <10.13.26.N or public key>
+./setup.sh --rotate-token                     # if it still has its client script
+```
+
+`--rotate-token` stops old client scripts from registering again; connected
+devices are not affected.
+
 > Updating later is the same one command: `git pull && ./setup.sh`
 
 <p align="center">
